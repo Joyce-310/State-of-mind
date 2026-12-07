@@ -139,10 +139,18 @@ def get_supabase_headers():
 
 def get_supabase_url():
 
-    if not SUPABASE_URL.startswith("https://"):
+    base_url = SUPABASE_URL.strip().rstrip("/")
+
+    if not base_url.startswith("https://"):
         raise RuntimeError("Supabase URL 格式錯誤。")
 
-    return SUPABASE_URL.rstrip("/") + "/rest/v1/emotion_records"
+    # 避免重複加入 API 路徑
+    if "/rest/v1" in base_url:
+        raise RuntimeError(
+            "SUPABASE_URL 請只填 Project URL，不能包含 /rest/v1"
+        )
+
+    return f"{base_url}/rest/v1/emotion_records"
 
 
 def supabase_request(method, params=None, payload=None, extra_headers=None):
@@ -154,6 +162,10 @@ def supabase_request(method, params=None, payload=None, extra_headers=None):
         headers.update(extra_headers)
 
     try:
+        print("========== SUPABASE DEBUG ==========")
+        print("Request Method:", method)
+        print("Request URL:", url)
+        print("Request Params:", params)
 
         response = requests.request(
             method=method,
@@ -164,14 +176,12 @@ def supabase_request(method, params=None, payload=None, extra_headers=None):
             timeout=30
         )
 
-        print("========== Supabase HTTP ==========")
-        print("方法：", method)
-        print("狀態碼：", response.status_code)
-        print("回應：", repr(response.text[:2000]))
-        print("===================================")
+        print("Response URL:", response.url)
+        print("Response Status:", response.status_code)
+        print("Response Body:", response.text[:2000])
+        print("====================================")
 
         if not response.ok:
-
             raise RuntimeError(
                 f"HTTP {response.status_code}\n"
                 f"Supabase 回應：{response.text[:2000]}"
@@ -182,7 +192,6 @@ def supabase_request(method, params=None, payload=None, extra_headers=None):
 
         try:
             return response.json()
-
         except ValueError:
             return response.text
 
@@ -190,9 +199,8 @@ def supabase_request(method, params=None, payload=None, extra_headers=None):
         raise RuntimeError("Supabase 連線逾時。")
 
     except requests.exceptions.ConnectionError as exc:
-        raise RuntimeError(
-            f"無法連接 Supabase：{repr(exc)}"
-        )
+        raise RuntimeError(f"無法連接 Supabase：{repr(exc)}")
+
 
 
 def save_record(record):
