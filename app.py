@@ -153,38 +153,55 @@ def get_supabase_url():
     return f"{base_url}/rest/v1/emotion_records"
 
 
+
 def supabase_request(method, params=None, payload=None, extra_headers=None):
 
     url = get_supabase_url()
     headers = get_supabase_headers()
 
+    headers["Accept"] = "application/json"
+
+    if method.upper() == "POST":
+        headers["Content-Profile"] = "public"
+    else:
+        headers["Accept-Profile"] = "public"
+
     if extra_headers:
         headers.update(extra_headers)
 
     try:
-        print("========== SUPABASE DEBUG ==========")
-        print("Request Method:", method)
-        print("Request URL:", url)
-        print("Request Params:", params)
 
         response = requests.request(
-            method=method,
+            method=method.upper(),
             url=url,
             headers=headers,
             params=params,
             json=payload,
-            timeout=30
+            timeout=30,
+            allow_redirects=False
         )
 
+        print("========== SUPABASE DEBUG ==========")
+        print("Method:", method.upper())
+        print("Request URL:", response.request.url)
         print("Response URL:", response.url)
-        print("Response Status:", response.status_code)
-        print("Response Body:", response.text[:2000])
+        print("Status:", response.status_code)
+        print("Content-Type:", response.headers.get("Content-Type"))
+        print("Server:", response.headers.get("Server"))
+        print("Location:", response.headers.get("Location"))
+        print("Response:", response.text[:2000])
         print("====================================")
 
         if not response.ok:
+
             raise RuntimeError(
                 f"HTTP {response.status_code}\n"
-                f"Supabase 回應：{response.text[:2000]}"
+                f"Request URL: {response.request.url}\n"
+                f"Response URL: {response.url}\n"
+                f"Content-Type: {response.headers.get('Content-Type')}\n"
+                f"Server: {response.headers.get('Server')}\n"
+                f"Location: {response.headers.get('Location')}\n"
+                f"Response: {response.text[:2000]}"
             )
 
         if not response.text.strip():
@@ -192,6 +209,7 @@ def supabase_request(method, params=None, payload=None, extra_headers=None):
 
         try:
             return response.json()
+
         except ValueError:
             return response.text
 
@@ -199,7 +217,10 @@ def supabase_request(method, params=None, payload=None, extra_headers=None):
         raise RuntimeError("Supabase 連線逾時。")
 
     except requests.exceptions.ConnectionError as exc:
-        raise RuntimeError(f"無法連接 Supabase：{repr(exc)}")
+        raise RuntimeError(
+            f"無法連接 Supabase：{repr(exc)}"
+        )
+
 
 
 
