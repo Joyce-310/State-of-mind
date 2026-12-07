@@ -138,16 +138,14 @@ def get_supabase_headers():
 
 
 def get_supabase_url():
-
     base_url = SUPABASE_URL.strip().rstrip("/")
 
     if not base_url.startswith("https://"):
         raise RuntimeError("Supabase URL 格式錯誤。")
 
-    # 避免重複加入 API 路徑
     if "/rest/v1" in base_url:
         raise RuntimeError(
-            "SUPABASE_URL 請只填 Project URL，不能包含 /rest/v1"
+            "SUPABASE_URL 請只填 Project URL"
         )
 
     return f"{base_url}/rest/v1/emotion_records"
