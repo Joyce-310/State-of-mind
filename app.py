@@ -142,31 +142,91 @@ def get_supabase():
         return None
 
 
+
+
 def save_record(record):
 
     client = get_supabase()
 
     if client is None:
-        return False, "尚未設定 Supabase Secrets。"
+        return False, "Supabase 尚未成功建立連線，請檢查 Secrets。"
 
+    # 檢查必要資料
+    required_fields = [
+        "input_text",
+        "emotion",
+        "text_type",
+        "reason",
+        "intensity",
+        "advice"
+    ]
+
+    missing = [
+        field for field in required_fields
+        if field not in record
+    ]
+
+    if missing:
+        return False, f"缺少必要欄位：{missing}"
+
+    # 準備資料
     row = {
         "session_id": st.session_state.session_id,
-        "input_text": record["input_text"],
-        "emotion": record["emotion"],
-        "text_type": record["text_type"],
-        "reason": record["reason"],
-        "intensity": record["intensity"],
-        "advice": record["advice"],
+        "input_text": str(record["input_text"]),
+        "emotion": str(record["emotion"]),
+        "text_type": str(record["text_type"]),
+        "reason": str(record["reason"]),
+        "intensity": int(record["intensity"]),
+        "advice": str(record["advice"]),
         "created_at": datetime.now().astimezone().isoformat()
     }
 
     try:
-        client.table("emotion_records").insert(row).execute()
-        return True, "已儲存"
+
+        # 執行資料庫寫入
+        response = (
+            client
+            .table("emotion_records")
+            .insert(row)
+            .execute()
+        )
+
+        # 顯示寫入結果
+        print("========== Supabase 儲存結果 ==========")
+        print("資料表：emotion_records")
+        print("回傳資料：", repr(response.data))
+        print("回傳筆數：", len(response.data or []))
+        print("=======================================")
+
+        return True, "Supabase 寫入請求成功"
 
     except Exception as exc:
-        return False, str(exc)
 
+        import traceback
+
+        error_type = type(exc).__name__
+
+        error_message = getattr(exc, "message", None)
+        error_code = getattr(exc, "code", None)
+        error_hint = getattr(exc, "hint", None)
+        error_details = getattr(exc, "details", None)
+
+        error_info = f"""
+Supabase 寫入失敗
+
+錯誤類型：{error_type}
+錯誤訊息：{error_message}
+錯誤代碼：{error_code}
+錯誤提示：{error_hint}
+錯誤細節：{error_details}
+錯誤參數：{repr(exc.args)}
+完整錯誤：{repr(exc)}
+"""
+
+        print(error_info)
+        traceback.print_exc()
+
+        return False, error_info
 
 def fetch_my_records():
 
