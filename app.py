@@ -1050,13 +1050,13 @@ if data is None:
     # =====================================
 
     return {
-        "emotion": emotion,
-        "text_type": text_type,
-        "reason": reason,
-        "intensity": intensity,
-        "advice": advice,
-        "feedback": feedback
-    }
+    "emotion": emotion,
+    "text_type": text_type,
+    "reason": reason,
+    "intensity": intensity,
+    "advice": advice,
+    "feedback": feedback
+}
 
 
 # =========================================================
