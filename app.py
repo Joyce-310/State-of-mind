@@ -257,17 +257,18 @@ def analyze(
 
             with torch.inference_mode():
 
-               outputs = model.generate(
-    **inputs,
-    max_new_tokens=180,
-    do_sample=True,
-    temperature=0.7,
-    top_p=0.85,
-    repetition_penalty=1.2,
-    no_repeat_ngram_size=4,
-    eos_token_id=tokenizer.eos_token_id,
-    pad_token_id=tokenizer.pad_token_id
-)
+                outputs = model.generate(
+                    **inputs,
+                    max_new_tokens=request.max_new_tokens,
+                    do_sample=True,
+                    temperature=0.7,
+                    top_p=0.85,
+                    repetition_penalty=1.1,
+                    pad_token_id=tokenizer.pad_token_id
+                    if tokenizer.pad_token_id is not None
+                    else tokenizer.eos_token_id,
+                    eos_token_id=tokenizer.eos_token_id
+                )
 
             generated_tokens = outputs[
                 0
