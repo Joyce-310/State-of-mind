@@ -393,7 +393,8 @@ def fetch_all_records():
 # 8. Mac Qwen + LoRA API
 # =========================================================
 
-def generate_text(prompt, max_new_tokens=500):
+
+def generate_text(prompt, max_new_tokens=180):
 
     if not INFERENCE_API_URL:
         raise RuntimeError("INFERENCE_API_URL 尚未設定。")
@@ -401,10 +402,17 @@ def generate_text(prompt, max_new_tokens=500):
     if not INFERENCE_API_TOKEN:
         raise RuntimeError("INFERENCE_API_TOKEN 尚未設定。")
 
+    # 限制 Token 數量，避免 API 回傳 422
     try:
+        max_new_tokens = int(max_new_tokens)
+    except (TypeError, ValueError):
+        max_new_tokens = 180
 
+    max_new_tokens = max(1, min(max_new_tokens, 512))
+
+    try:
         response = requests.post(
-            f"{INFERENCE_API_URL}/analyze",
+            f"{INFERENCE_API_URL.rstrip('/')}/analyze",
             json={
                 "prompt": prompt,
                 "max_new_tokens": max_new_tokens
@@ -418,11 +426,9 @@ def generate_text(prompt, max_new_tokens=500):
         response.raise_for_status()
 
         result = response.json()
-
         generated_text = None
 
         if isinstance(result, str):
-
             generated_text = result
 
         elif isinstance(result, dict):
@@ -437,7 +443,6 @@ def generate_text(prompt, max_new_tokens=500):
             ]
 
             for key in possible_keys:
-
                 value = result.get(key)
 
                 if isinstance(value, str) and value.strip():
@@ -445,13 +450,10 @@ def generate_text(prompt, max_new_tokens=500):
                     break
 
             if generated_text is None:
-
                 nested = result.get("result")
 
                 if isinstance(nested, dict):
-
                     for key in possible_keys:
-
                         value = nested.get(key)
 
                         if isinstance(value, str) and value.strip():
@@ -462,7 +464,6 @@ def generate_text(prompt, max_new_tokens=500):
                     generated_text = nested
 
         elif isinstance(result, list) and result:
-
             first = result[0]
 
             if isinstance(first, dict):
@@ -492,7 +493,6 @@ def generate_text(prompt, max_new_tokens=500):
         )
 
     except requests.exceptions.HTTPError as exc:
-
         detail = ""
 
         if exc.response is not None:
