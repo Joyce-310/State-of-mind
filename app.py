@@ -11,7 +11,6 @@ import ast
 import html
 
 from datetime import datetime, date
-from supabase import create_client
 
 
 # =========================================================
@@ -213,13 +212,6 @@ def supabase_request(
             timeout=30,
             allow_redirects=False
         )
-
-        print("========== SUPABASE DEBUG ==========")
-        print("Table:", table_name)
-        print("Method:", method.upper())
-        print("Status:", response.status_code)
-        print("Response:", response.text[:1500])
-        print("====================================")
 
         if not response.ok:
 
@@ -518,59 +510,85 @@ def generate_text(prompt, max_new_tokens=500):
 
 def generate_personal_feedback(user_text, emotion, reason, advice):
     """
-    使用同一個 Qwen + LoRA API，獨立生成「AI 想對你說」。
-    不使用 advice 作為回饋替代內容，避免兩段文字重複。
+    使用原本 Qwen + LoRA API 產生個人化關懷文字。
+    僅根據使用者實際提供的內容回應，不推測身分或未提及的事件。
     """
     prompt = f"""
-你是一位溫暖、有同理心的繁體中文陪伴助手。
-請根據以下資訊，直接寫一段「想對使用者說的話」。
+你是一位溫暖、有同理心、尊重使用者的繁體中文陪伴助手。
 
-使用者原文：
+你的任務是根據使用者真正寫下的內容，產生一段個人化關懷文字。
+目標是讓使用者感受到被理解與尊重，而不是被評價、責備或說教。
+
+【使用者原文】
 {user_text}
 
-AI 判斷的主要情緒：{emotion}
-情緒原因理解：{reason}
-系統已提供的改善建議（請勿照抄或改寫成同一句）：
+【AI 初步理解】
+主要情緒：{emotion}
+理解原因：{reason}
+
+【系統已提供的建議，請勿照抄】
 {advice}
 
-寫作要求：
-1. 使用自然、真誠、溫柔的繁體中文，像一位理解對方的朋友。
-2. 先回應使用者實際描述的事情，再表達理解與支持。
-3. 內容要貼近使用者原文，不要加入使用者沒提到的人物或事件。
-4. 不要重複上方的改善建議，也不要只說「加油」或「辛苦了」。
-5. 不要診斷心理疾病，不要說教。
-6. 約 80 到 130 個中文字。
-7. 只輸出這段文字，不要標題、JSON、引號或條列。
+【撰寫規則】
+1. 直接回應使用者描述的具體事件，再自然地表達關心。
+2. 只使用使用者提供的資訊，不可自行增加人物、地點、傷勢、原因或後續結果。
+3. 不要提及或猜測使用者的姓名、年齡、性別、職業、學校、身分或其他個人身分資訊。
+4. 不要批判、責怪、質疑或否定使用者的感受。
+5. 不要使用空泛制式語句，例如只說「加油」或「想開一點」。
+6. 不要診斷心理疾病，也不要把推測說成確定事實。
+7. 不要照抄上方的改善建議；關懷文字應與建議內容不同。
+8. 使用自然、真誠、溫柔的繁體中文，約 60 至 100 個中文字。
+9. 只輸出一段完整關懷文字，不要標題、JSON、引號或條列。
+
+【語氣示例】
+若使用者說「我今天不小心摔倒了」，可以先關心對方是否還好，
+表達聽到這件事會讓人擔心，並避免擅自判斷傷勢或責怪對方。
+這只是語氣示例，實際回答必須依照使用者原文調整。
 
 請直接寫出想對使用者說的話：
 """
     feedback = generate_text(prompt, max_new_tokens=180).strip()
-    feedback = re.sub(r"^(AI 想對你說|想對你說|回饋內容)\s*[:：]\s*", "", feedback).strip()
-    feedback = feedback.strip("「」\"' ")
+    feedback = re.sub(
+        r"^(AI 想對你說|想對你說|回饋內容)\s*[:：]\s*",
+        "",
+        feedback
+    ).strip()
+    feedback = feedback.strip("「」\\\"' ")
 
-    # 若模型照抄建議、輸出過短或沒有內容，使用一次更明確的提示重試。
     if (
-        len(feedback) < 30
+        len(feedback) < 20
         or feedback == advice.strip()
         or (advice.strip() and advice.strip() in feedback)
     ):
         retry_prompt = f"""
-請重新寫一段繁體中文的個人化關懷文字，直接對使用者說話。
-使用者說：「{user_text}」
-主要情緒：{emotion}
-你理解的原因：{reason}
+請重新撰寫一段真誠、溫暖、貼近情境的繁體中文關懷文字。
 
-注意：不要使用或重複這句改善建議：「{advice}」
-請根據使用者真正說的事情，寫 80 到 130 個中文字。
-語氣自然、溫暖、有同理心，不要說教，不要診斷，不要輸出標題或 JSON。
-只輸出完整的一段話：
+使用者原文：
+{user_text}
+
+AI 理解的情緒：{emotion}
+AI 理解原因：{reason}
+
+請遵守：
+- 回應原文中的具體事情，讓使用者感覺你有認真讀懂內容。
+- 不評價、不責備、不說教。
+- 不要猜測或提及姓名、年齡、性別、職業、學校或其他身分資訊。
+- 不可捏造使用者沒有提過的人物、事件或身體狀況。
+- 不要重複改善建議：「{advice}」
+- 約 60 至 100 個中文字，只輸出一段關懷文字，不要標題或 JSON。
+
+請直接寫出關懷文字：
 """
         feedback = generate_text(retry_prompt, max_new_tokens=180).strip()
-        feedback = re.sub(r"^(AI 想對你說|想對你說|回饋內容)\s*[:：]\s*", "", feedback).strip()
-        feedback = feedback.strip("「」\"' ")
+        feedback = re.sub(
+            r"^(AI 想對你說|想對你說|回饋內容)\s*[:：]\s*",
+            "",
+            feedback
+        ).strip()
+        feedback = feedback.strip("「」\\\"' ")
 
     if (
-        len(feedback) < 30
+        len(feedback) < 20
         or feedback == advice.strip()
         or (advice.strip() and advice.strip() in feedback)
     ):
@@ -579,7 +597,6 @@ AI 判斷的主要情緒：{emotion}
     return feedback
 
 
-# =========================================================
 # 9. JSON 解析
 # =========================================================
 
@@ -698,6 +715,12 @@ def analyze_emotion(user_text):
 3. reason：情緒原因分析
 4. intensity：情緒強度，1到5整數
 5. advice：簡短且溫暖的關懷建議
+
+reason 撰寫要求：
+- 說明文字中哪些事件、語氣或描述讓你做出這個情緒判斷。
+- 只根據原文，不可猜測使用者的身分、背景或未提及的事情。
+- 使用尊重且不批判的語氣；若資訊不足，請明確保留不確定性。
+
 嚴格遵守：
 - 只輸出合法 JSON。
 - 不要輸出 Markdown。
@@ -1173,12 +1196,12 @@ with tab1:
             st.markdown("**📝 文字類型**")
             st.write(result["text_type"])
 
-            st.markdown("**🔍 情緒原因分析**")
+            st.markdown("**🔍 AI 的理解原因**")
             st.write(result["reason"])
 
         st.divider()
 
-        st.subheader("💌 AI 主動關懷")
+        st.subheader("💌 AI 主動關懷建議")
 
         st.info(result["advice"])
 
@@ -1189,7 +1212,7 @@ with tab1:
         st.divider()
 
         # AI 個人化文字回饋
-        st.subheader("💗 AI 專屬文字回饋")
+        st.subheader("💗 AI 個人化關懷文字")
 
         st.markdown(
             """
