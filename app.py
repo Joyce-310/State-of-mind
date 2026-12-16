@@ -748,6 +748,7 @@ def analyze_emotion(user_text):
     # JSON 欄位名稱標準化
     # =====================================
 
+    
     def normalize_result(data):
 
         if not isinstance(data, dict):
@@ -757,12 +758,21 @@ def analyze_emotion(user_text):
 
         key_map = {
             "emotion": "emotion",
+
             "texttype": "text_type",
             "text_type": "text_type",
+            "text-type": "text_type",
+            "text type": "text_type",
+
             "reason": "reason",
+
             "intense": "intensity",
+            "intesity": "intensity",
             "intensity": "intensity",
-            "advice": "advice"
+
+            "advice": "advice",
+            "adVICE": "advice",
+            "advisory": "advice"
         }
 
         for key, value in data.items():
@@ -770,6 +780,7 @@ def analyze_emotion(user_text):
             clean_key = str(key).strip().lower()
 
             if clean_key in key_map:
+
                 normalized[key_map[clean_key]] = value
 
         return normalized
