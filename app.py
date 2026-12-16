@@ -824,30 +824,50 @@ emotion 只能選擇：
 
     data = normalize_result(extract_json(response))
 
-    # =====================================
-    # JSON 格式修復
-    # =====================================
+    
+# =====================================
+# JSON 格式修復：最多重新生成兩次
+# =====================================
 
-    if data is None:
+if data is None:
+
+    for attempt in range(2):
 
         repair_prompt = f"""
-請將以下回答整理成合法 JSON。
+你是一個專業的繁體中文情緒分析助手。
+
+請根據「使用者原始文字」重新產生完整的情緒分析 JSON。
+不要只修補原始回答，必須重新判斷情緒並補齊所有欄位。
 
 只能輸出以下五個欄位：
-emotion、text_type、reason、intensity、advice。
 
-emotion 只能是：
-開心、悲傷、憤怒、恐懼、平靜、焦慮。
+{{
+    "emotion": "平靜",
+    "text_type": "日常生活",
+    "reason": "根據原文說明情緒原因",
+    "intensity": 3,
+    "advice": "溫暖且具體的建議"
+}}
 
-emotion 不可使用 "-" 或空白。
-intensity 必須是 1 到 5 的整數。
+規則：
+1. emotion 必須選擇：
+   開心、悲傷、憤怒、恐懼、平靜、焦慮。
+2. emotion 不可為空白或符號。
+3. text_type 不可缺少。
+4. reason 必須是完整的原因分析。
+5. intensity 必須是 1 到 5 的整數。
+6. advice 必須是溫暖的關懷建議。
+7. 不可將情緒強度寫進 reason。
+8. 必須使用正確 JSON 格式。
+9. 只輸出 JSON，不要輸出其他文字。
 
-只輸出 JSON，不要解釋。
+使用者原始文字：
+{user_text}
 
-原始回答：
+先前模型回答：
 {response}
 
-請輸出 JSON：
+請重新產生完整 JSON：
 """
 
         repair_response = generate_text(
@@ -859,11 +879,19 @@ intensity 必須是 1 到 5 的整數。
             extract_json(repair_response)
         )
 
-        if data is None:
-            raise ValueError(
-                "AI JSON 格式錯誤，無法解析模型回覆："
-                + repr(response)[:1200]
-            )
+        if isinstance(data, dict):
+            break
+
+    if not isinstance(data, dict):
+
+        raise ValueError(
+            "AI JSON 格式修復失敗。\n"
+            "第一次輸出："
+            + repr(response)[:800]
+            + "\n修復輸出："
+            + repr(repair_response)[:800]
+        )
+
 
     # =====================================
     # 情緒名稱標準化
