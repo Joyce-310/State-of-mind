@@ -136,41 +136,20 @@ ADMIN_PASSWORD = get_secret("ADMIN_PASSWORD")
 
 
 def get_supabase_headers(admin=False):
+    key = (
+        SUPABASE_SERVICE_ROLE_KEY
+        if admin
+        else SUPABASE_KEY
+    )
 
-    if not SUPABASE_URL:
-        raise RuntimeError("Supabase URL 尚未設定。")
-
-    if admin:
-        key = SUPABASE_SERVICE_ROLE_KEY
-
-        if not key:
-            raise RuntimeError(
-                "尚未設定 SUPABASE_SERVICE_ROLE_KEY，"
-                "管理者無法讀取全部回饋。"
-            )
-
-        if not key.startswith("sb_secret_"):
-            raise RuntimeError(
-                "管理者金鑰格式錯誤，請確認使用新版 sb_secret_。"
-            )
-
-    else:
-        key = SUPABASE_KEY
-
-        if not key:
-            raise RuntimeError("SUPABASE_KEY 尚未設定。")
-
-        if not key.startswith("sb_publishable_"):
-            raise RuntimeError(
-                "一般使用者金鑰格式錯誤，請確認使用新版 sb_publishable_。"
-            )
+    if not key:
+        raise Exception("Supabase 金鑰未設定")
 
     return {
         "apikey": key,
         "Content-Type": "application/json",
         "Accept": "application/json"
     }
-
 
 def get_supabase_url(table_name="emotion_records"):
 
@@ -255,6 +234,7 @@ def supabase_request(
 # 5. 儲存情緒分析紀錄
 # =========================================================
 
+
 def save_record(record):
 
     required_fields = [
@@ -278,7 +258,6 @@ def save_record(record):
         return False, f"缺少必要欄位：{missing}"
 
     try:
-
         row = {
             "session_id": st.session_state.session_id,
             "input_text": str(record["input_text"]),
@@ -293,15 +272,16 @@ def save_record(record):
         supabase_request(
             method="POST",
             payload=row,
+            table_name="emotion_records",
             extra_headers={
                 "Prefer": "return=representation"
-            }
+            },
+            admin=True
         )
 
         return True, "資料已成功儲存。"
 
     except Exception as exc:
-
         return False, f"資料庫寫入失敗：{exc}"
 
 
