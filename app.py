@@ -114,6 +114,14 @@ INFERENCE_API_TOKEN = get_secret(
 
 SUPABASE_URL = get_secret("SUPABASE_URL")
 SUPABASE_KEY = get_secret("SUPABASE_KEY")
+SUPABASE_SERVICE_ROLE_KEY = get_secret("SUPABASE_SERVICE_ROLE_KEY")
+
+print("===== Supabase 金鑰診斷 =====")
+print("SUPABASE_KEY 存在：", bool(SUPABASE_KEY))
+print("SUPABASE_KEY 開頭：", str(SUPABASE_KEY or "")[:15])
+print("SUPABASE_KEY 長度：", len(str(SUPABASE_KEY or "")))
+print("SUPABASE_SERVICE_ROLE_KEY 存在：", bool(SUPABASE_SERVICE_ROLE_KEY))
+print("============================")
 
 SUPABASE_SERVICE_ROLE_KEY = get_secret(
     "SUPABASE_SERVICE_ROLE_KEY"
