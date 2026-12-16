@@ -508,7 +508,14 @@ def generate_text(prompt, max_new_tokens=500):
 
 import re
 
-def generate_personal_feedback(user_text):
+def generate_personal_feedback(
+    user_text,
+    emotion=None,
+    reason=None,
+    intensity=None,
+    advice=None,
+    **kwargs
+):
 
     prompt = f"""
 你是一位溫暖、細心、善於理解情緒的陪伴助手。
