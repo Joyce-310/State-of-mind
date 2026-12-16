@@ -702,43 +702,37 @@ def extract_json(text):
 # 10. AI 情緒分析與文字回饋
 # =========================================================
 
+
 def analyze_emotion(user_text):
 
     prompt = f"""
 你是一個專業的繁體中文 AI 情緒分析助手。
 
-請完整理解使用者輸入的文字，
-根據上下文、語意、語氣及事件進行情緒判斷。
-
+請根據使用者文字的上下文、語意、語氣及事件進行情緒判斷。
 不要只根據單一關鍵字分類。
 
-情緒只能選擇：
+emotion 只能選擇以下六種：
 開心、悲傷、憤怒、恐懼、平靜、焦慮。
 
-請分析五個項目：
-
+請分析：
 1. emotion：主要情緒
 2. text_type：文字類型
 3. reason：情緒原因分析
 4. intensity：情緒強度，1到5整數
 5. advice：簡短且溫暖的關懷建議
 
-reason 撰寫要求：
-- 說明文字中哪些事件、語氣或描述讓你做出這個情緒判斷。
-- 只根據原文，不可猜測使用者的身分、背景或未提及的事情。
-- 使用尊重且不批判的語氣；若資訊不足，請明確保留不確定性。
+reason 必須根據原文，不可猜測使用者未提及的背景。
+使用尊重、不批判的語氣。
 
-嚴格遵守：
+嚴格要求：
 - 只輸出合法 JSON。
-- 不要輸出 Markdown。
-- 不要輸出其他解釋。
-- 五個欄位都不可缺少。
-- emotion 必須是指定的六種情緒之一。
+- 不要輸出 Markdown 或其他解釋。
+- 五個欄位不可缺少。
+- emotion 必須是六種指定情緒之一。
 - intensity 必須是 1 到 5 的整數。
 - 使用繁體中文。
 
 輸出格式：
-
 {{
     "emotion": "開心",
     "text_type": "日常生活",
@@ -748,7 +742,6 @@ reason 撰寫要求：
 }}
 
 使用者文字：
-
 {user_text}
 
 請直接輸出 JSON：
@@ -774,11 +767,9 @@ emotion 只能是：
 開心、悲傷、憤怒、恐懼、平靜、焦慮。
 
 intensity 必須是 1 到 5 的整數。
-
-不要增加其他欄位，不要輸出解釋。
+只輸出 JSON，不要解釋。
 
 原始回答：
-
 {response}
 
 請輸出 JSON：
@@ -792,16 +783,13 @@ intensity 必須是 1 到 5 的整數。
         data = extract_json(repair_response)
 
         if not isinstance(data, dict):
-
             raise ValueError(
                 "AI JSON 格式錯誤，無法解析模型回覆。\n"
                 + repr(response)[:1500]
             )
 
-    # 情緒分類
-    emotion = str(
-        data.get("emotion", "")
-    ).strip()
+    # 情緒名稱標準化
+    emotion = str(data.get("emotion", "")).strip()
 
     emotion = re.sub(
         r"^(主要情緒|情緒分類|情緒)\s*[:：]\s*",
@@ -809,13 +797,58 @@ intensity 必須是 1 到 5 的整數。
         emotion
     ).strip()
 
+    # 移除多餘標點與空白
+    emotion = re.sub(
+        r"[。！!，,、\s\"'「」『』]",
+        "",
+        emotion
+    )
+
+    emotion_map = {
+        "開心": "開心",
+        "快樂": "開心",
+        "高興": "開心",
+        "愉快": "開心",
+        "喜悅": "開心",
+
+        "悲傷": "悲傷",
+        "難過": "悲傷",
+        "傷心": "悲傷",
+        "失落": "悲傷",
+        "沮喪": "悲傷",
+
+        "憤怒": "憤怒",
+        "生氣": "憤怒",
+        "氣憤": "憤怒",
+        "不滿": "憤怒",
+
+        "恐懼": "恐懼",
+        "害怕": "恐懼",
+        "恐慌": "恐懼",
+        "畏懼": "恐懼",
+
+        "平靜": "平靜",
+        "平和": "平靜",
+        "平穩": "平靜",
+        "冷靜": "平靜",
+
+        "焦慮": "焦慮",
+        "緊張": "焦慮",
+        "擔心": "焦慮",
+        "不安": "焦慮"
+    }
+
+    emotion = emotion_map.get(emotion, emotion)
+
+    # 最終情緒驗證
     if emotion not in EMOTIONS:
 
         raise ValueError(
-            f"情緒分類錯誤：{emotion}"
+            f"情緒分類錯誤：{emotion}。"
+            f"模型原始輸出：{repr(response)[:1000]}"
         )
 
-    # 強度
+    # 情緒強度
     try:
 
         raw_intensity = data.get("intensity", 3)
@@ -837,20 +870,23 @@ intensity 必須是 1 到 5 的整數。
 
     intensity = max(1, min(5, intensity))
 
+    # 文字類型
     text_type = str(
         data.get("text_type") or "日常對話"
     ).strip()
 
+    # 情緒原因
     reason = str(
         data.get("reason") or "AI 正在理解你的文字內容。"
     ).strip()
 
+    # 關懷建議
     advice = str(
         data.get("advice")
         or EMOTION_INFO[emotion]["advice"]
     ).strip()
 
-    # 將「AI 想對你說」獨立生成，避免與改善建議共用同一段文字。
+    # 個人化關懷文字
     feedback = generate_personal_feedback(
         user_text=user_text,
         emotion=emotion,
