@@ -505,93 +505,79 @@ def generate_text(prompt, max_new_tokens=500):
 
 
 
-def generate_personal_feedback(user_text, emotion, reason, advice):
-    """
-    使用原本 Qwen + LoRA API 產生個人化關懷文字。
-    僅根據使用者實際提供的內容回應，不推測身分或未提及的事件。
-    """
+
+import re
+
+def generate_personal_feedback(user_text):
+
     prompt = f"""
-你是一位溫暖、有同理心、尊重使用者的繁體中文陪伴助手。
+你是一位溫暖、細心、善於理解情緒的陪伴助手。
 
-你的任務是根據使用者真正寫下的內容，產生一段個人化關懷文字。
-目標是讓使用者感受到被理解與尊重，而不是被評價、責備或說教。
+你的任務是根據使用者說的話，寫出自然、真誠、有同理心的繁體中文關懷文字。
 
-【使用者原文】
+【使用者的內容】
 {user_text}
 
-【AI 初步理解】
-主要情緒：{emotion}
-理解原因：{reason}
+【回應要求】
 
-【系統已提供的建議，請勿照抄】
-{advice}
+1. 先理解使用者真正的情緒，而不是只重複他的句子。
+2. 像一位真心關心朋友的人一樣說話。
+3. 根據使用者的實際經歷給予具體的理解。
+4. 如果使用者開心，陪伴他分享喜悅。
+5. 如果使用者難過，先接納他的感受，不要急著說教。
+6. 如果使用者生氣，理解他的委屈，不要批判他。
+7. 如果使用者害怕或焦慮，給予安心、溫柔的支持。
+8. 使用自然的繁體中文，不要使用客服語氣。
+9. 不要出現「感謝您的支持」、「我們一起努力」等制式句型。
+10. 不要編造使用者沒有提到的事情。
+11. 不要透露或猜測使用者的身分資訊。
+12. 回應約80至150個中文字。
 
-【撰寫規則】
-1. 直接回應使用者描述的具體事件，再自然地表達關心。
-2. 只使用使用者提供的資訊，不可自行增加人物、地點、傷勢、原因或後續結果。
-3. 不要提及或猜測使用者的姓名、年齡、性別、職業、學校、身分或其他個人身分資訊。
-4. 不要批判、責怪、質疑或否定使用者的感受。
-5. 不要使用空泛制式語句，例如只說「加油」或「想開一點」。
-6. 不要診斷心理疾病，也不要把推測說成確定事實。
-7. 不要照抄上方的改善建議；關懷文字應與建議內容不同。
-8. 使用自然、真誠、溫柔的繁體中文，約 60 至 100 個中文字。
-9. 只輸出一段完整關懷文字，不要標題、JSON、引號或條列。
+【禁止事項】
+- 不要輸出 Human: 或 Assistant:。
+- 不要延續其他對話。
+- 不要提供搜尋關鍵字或無關文章。
+- 不要輸出分析過程。
+- 不要重複使用者的整段輸入。
 
-【語氣示例】
-若使用者說「我今天不小心摔倒了」，可以先關心對方是否還好，
-表達聽到這件事會讓人擔心，並避免擅自判斷傷勢或責怪對方。
-這只是語氣示例，實際回答必須依照使用者原文調整。
-
-請直接寫出想對使用者說的話：
+請直接輸出一段溫暖、自然的關懷文字。
 """
-    feedback = generate_text(prompt, max_new_tokens=180).strip()
-    feedback = re.sub(
-        r"^(AI 想對你說|想對你說|回饋內容)\s*[:：]\s*",
-        "",
-        feedback
-    ).strip()
-    feedback = feedback.strip("「」\\\"' ")
 
-    if (
-        len(feedback) < 20
-        or feedback == advice.strip()
-        or (advice.strip() and advice.strip() in feedback)
-    ):
-        retry_prompt = f"""
-請重新撰寫一段真誠、溫暖、貼近情境的繁體中文關懷文字。
+    try:
+        response = generate_text(
+            prompt,
+            max_new_tokens=180
+        )
 
-使用者原文：
-{user_text}
+        if not response:
+            return "謝謝你願意分享自己的心情，希望你能好好照顧自己。"
 
-AI 理解的情緒：{emotion}
-AI 理解原因：{reason}
-
-請遵守：
-- 回應原文中的具體事情，讓使用者感覺你有認真讀懂內容。
-- 不評價、不責備、不說教。
-- 不要猜測或提及姓名、年齡、性別、職業、學校或其他身分資訊。
-- 不可捏造使用者沒有提過的人物、事件或身體狀況。
-- 不要重複改善建議：「{advice}」
-- 約 60 至 100 個中文字，只輸出一段關懷文字，不要標題或 JSON。
-
-請直接寫出關懷文字：
-"""
-        feedback = generate_text(retry_prompt, max_new_tokens=180).strip()
-        feedback = re.sub(
-            r"^(AI 想對你說|想對你說|回饋內容)\s*[:：]\s*",
+        # 移除模型可能產生的對話標籤
+        response = re.sub(
+            r"(?i)\b(Human|Assistant|User|System)\s*:",
             "",
-            feedback
-        ).strip()
-        feedback = feedback.strip("「」\\\"' ")
+            str(response)
+        )
 
-    if (
-        len(feedback) < 20
-        or feedback == advice.strip()
-        or (advice.strip() and advice.strip() in feedback)
-    ):
-        return ""
+        # 避免模型繼續生成其他無關對話
+        stop_words = [
+            "如何保持健康的生活方式",
+            "我需要一个关于",
+            "請提供一些關鍵詞",
+            "搜尋相關信息"
+        ]
 
-    return feedback
+        for word in stop_words:
+            if word in response:
+                response = response.split(word)[0]
+
+        response = response.strip()
+
+        return response or "謝謝你願意分享自己的心情，希望你能好好照顧自己。"
+
+    except Exception as e:
+        print("關懷文字生成失敗：", str(e))
+        return "謝謝你願意分享自己的心情，無論今天發生什麼事，都希望你能好好照顧自己。"
 
 
 # 9. JSON 解析
