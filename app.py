@@ -394,6 +394,7 @@ def fetch_all_records():
 # =========================================================
 
 
+
 def generate_text(prompt, max_new_tokens=180):
 
     if not INFERENCE_API_URL:
@@ -402,7 +403,6 @@ def generate_text(prompt, max_new_tokens=180):
     if not INFERENCE_API_TOKEN:
         raise RuntimeError("INFERENCE_API_TOKEN 尚未設定。")
 
-    # 限制 Token 數量，避免 API 回傳 422
     try:
         max_new_tokens = int(max_new_tokens)
     except (TypeError, ValueError):
@@ -410,16 +410,28 @@ def generate_text(prompt, max_new_tokens=180):
 
     max_new_tokens = max(1, min(max_new_tokens, 512))
 
+    # 自動判斷網址是否已經包含 /analyze，避免重複附加
+    api_url = INFERENCE_API_URL.rstrip("/")
+
+    if not api_url.endswith("/analyze"):
+        api_url += "/analyze"
+
+    headers = {
+        "Authorization": f"Bearer {INFERENCE_API_TOKEN}",
+        "Content-Type": "application/json",
+        "ngrok-skip-browser-warning": "true"
+    }
+
+    payload = {
+        "prompt": prompt,
+        "max_new_tokens": max_new_tokens
+    }
+
     try:
         response = requests.post(
-            f"{INFERENCE_API_URL.rstrip('/')}/analyze",
-            json={
-                "prompt": prompt,
-                "max_new_tokens": max_new_tokens
-            },
-            headers={
-                "Authorization": f"Bearer {INFERENCE_API_TOKEN}"
-            },
+            api_url,
+            json=payload,
+            headers=headers,
             timeout=(15, 240)
         )
 
@@ -485,11 +497,11 @@ def generate_text(prompt, max_new_tokens=180):
         return generated_text
 
     except requests.exceptions.Timeout:
-        raise RuntimeError("模型回應逾時。")
+        raise RuntimeError("模型回應逾時，請確認 Mac 推論服務是否正常。")
 
-    except requests.exceptions.ConnectionError:
+    except requests.exceptions.ConnectionError as exc:
         raise RuntimeError(
-            "無法連接 Mac 推論服務，請確認 API 和 Tunnel。"
+            f"無法連接 Mac 推論服務，請確認 API 和 Tunnel：{exc}"
         )
 
     except requests.exceptions.HTTPError as exc:
@@ -500,6 +512,11 @@ def generate_text(prompt, max_new_tokens=180):
 
         raise RuntimeError(
             f"模型 API HTTP 錯誤：{exc}\n{detail}"
+        )
+
+    except ValueError as exc:
+        raise RuntimeError(
+            f"模型 API 回傳的 JSON 格式錯誤：{exc}"
         )
 
 
