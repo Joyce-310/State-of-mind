@@ -1,4 +1,4 @@
-
+            
 import streamlit as st
 import streamlit.components.v1 as components
 import pandas as pd
@@ -126,13 +126,13 @@ ADMIN_PASSWORD = get_secret("ADMIN_PASSWORD")
 # 4. Supabase 資料庫
 # =========================================================
 
+
 def get_supabase_headers(admin=False):
 
     if not SUPABASE_URL:
         raise RuntimeError("Supabase URL 尚未設定。")
 
     if admin:
-
         key = SUPABASE_SERVICE_ROLE_KEY
 
         if not key:
@@ -141,17 +141,26 @@ def get_supabase_headers(admin=False):
                 "管理者無法讀取全部回饋。"
             )
 
-    else:
+        if not key.startswith("sb_secret_"):
+            raise RuntimeError(
+                "管理者金鑰格式錯誤，請確認使用新版 sb_secret_。"
+            )
 
+    else:
         key = SUPABASE_KEY
 
         if not key:
             raise RuntimeError("SUPABASE_KEY 尚未設定。")
 
+        if not key.startswith("sb_publishable_"):
+            raise RuntimeError(
+                "一般使用者金鑰格式錯誤，請確認使用新版 sb_publishable_。"
+            )
+
     return {
         "apikey": key,
-        "Authorization": f"Bearer {key}",
-        "Content-Type": "application/json"
+        "Content-Type": "application/json",
+        "Accept": "application/json"
     }
 
 
