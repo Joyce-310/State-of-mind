@@ -1012,11 +1012,11 @@ with st.sidebar:
     )
 
     st.write(
-        "回饋管理金鑰：",
-        "✅ 已設定"
-        if SUPABASE_SERVICE_ROLE_KEY
-        else "❌ 未設定"
-    )
+    "Supabase Secret Key：",
+    "✅ 已設定"
+    if SUPABASE_SERVICE_ROLE_KEY
+    else "❌ 未設定"
+)
 
     st.divider()
 
