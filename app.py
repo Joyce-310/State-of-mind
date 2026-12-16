@@ -8,6 +8,7 @@ import re
 import hmac
 import uuid
 import ast
+import html
 
 from datetime import datetime, date
 from supabase import create_client
@@ -72,20 +73,18 @@ EMOTION_INFO = {
 # 2. Session State
 # =========================================================
 
-if "history" not in st.session_state:
-    st.session_state.history = []
+defaults = {
+    "history": [],
+    "custom_avatars": {},
+    "analysis_result": None,
+    "session_id": str(uuid.uuid4()),
+    "admin_authenticated": False,
+    "submitted_feedback": [],
+}
 
-if "custom_avatars" not in st.session_state:
-    st.session_state.custom_avatars = {}
-
-if "analysis_result" not in st.session_state:
-    st.session_state.analysis_result = None
-
-if "session_id" not in st.session_state:
-    st.session_state.session_id = str(uuid.uuid4())
-
-if "admin_authenticated" not in st.session_state:
-    st.session_state.admin_authenticated = False
+for key, value in defaults.items():
+    if key not in st.session_state:
+        st.session_state[key] = value
 
 
 # =========================================================
@@ -93,6 +92,7 @@ if "admin_authenticated" not in st.session_state:
 # =========================================================
 
 def get_secret(name, default=""):
+
     try:
         value = st.secrets.get(name, default)
 
@@ -115,29 +115,57 @@ INFERENCE_API_TOKEN = get_secret(
 
 SUPABASE_URL = get_secret("SUPABASE_URL")
 SUPABASE_KEY = get_secret("SUPABASE_KEY")
+
+SUPABASE_SERVICE_ROLE_KEY = get_secret(
+    "SUPABASE_SERVICE_ROLE_KEY"
+)
+
 ADMIN_PASSWORD = get_secret("ADMIN_PASSWORD")
 
 
-
 # =========================================================
-# 4. Supabase 資料庫（HTTP 完整除錯版）
+# 4. Supabase 資料庫
 # =========================================================
 
-def get_supabase_headers():
+def get_supabase_headers(admin=False):
 
-    if not SUPABASE_URL or not SUPABASE_KEY:
-        raise RuntimeError(
-            "Supabase URL 或 KEY 尚未設定，請檢查 Streamlit Secrets。"
-        )
+    if not SUPABASE_URL:
+        raise RuntimeError("Supabase URL 尚未設定。")
+
+    if admin:
+
+        key = SUPABASE_SERVICE_ROLE_KEY
+
+        if not key:
+            raise RuntimeError(
+                "尚未設定 SUPABASE_SERVICE_ROLE_KEY，"
+                "管理者無法讀取全部回饋。"
+            )
+
+    else:
+
+        key = SUPABASE_KEY
+
+        if not key:
+            raise RuntimeError("SUPABASE_KEY 尚未設定。")
 
     return {
-        "apikey": SUPABASE_KEY,
-        "Authorization": f"Bearer {SUPABASE_KEY}",
+        "apikey": key,
+        "Authorization": f"Bearer {key}",
         "Content-Type": "application/json"
     }
 
 
-def get_supabase_url():
+def get_supabase_url(table_name="emotion_records"):
+
+    allowed_tables = [
+        "emotion_records",
+        "emotion_feedback"
+    ]
+
+    if table_name not in allowed_tables:
+        raise RuntimeError("不允許存取此資料表。")
+
     base_url = SUPABASE_URL.strip().rstrip("/")
 
     if not base_url.startswith("https://"):
@@ -145,17 +173,24 @@ def get_supabase_url():
 
     if "/rest/v1" in base_url:
         raise RuntimeError(
-            "SUPABASE_URL 請只填 Project URL"
+            "SUPABASE_URL 請只填 Project URL。"
         )
 
-    return f"{base_url}/rest/v1/emotion_records"
+    return f"{base_url}/rest/v1/{table_name}"
 
 
+def supabase_request(
+    method,
+    params=None,
+    payload=None,
+    extra_headers=None,
+    table_name="emotion_records",
+    admin=False
+):
 
-def supabase_request(method, params=None, payload=None, extra_headers=None):
+    url = get_supabase_url(table_name)
 
-    url = get_supabase_url()
-    headers = get_supabase_headers()
+    headers = get_supabase_headers(admin)
 
     headers["Accept"] = "application/json"
 
@@ -180,36 +215,23 @@ def supabase_request(method, params=None, payload=None, extra_headers=None):
         )
 
         print("========== SUPABASE DEBUG ==========")
+        print("Table:", table_name)
         print("Method:", method.upper())
-        print("Request URL:", response.request.url)
-        print("Response URL:", response.url)
         print("Status:", response.status_code)
-        print("Content-Type:", response.headers.get("Content-Type"))
-        print("Server:", response.headers.get("Server"))
-        print("Location:", response.headers.get("Location"))
-        print("Response:", response.text[:2000])
+        print("Response:", response.text[:1500])
         print("====================================")
 
         if not response.ok:
 
             raise RuntimeError(
-                f"HTTP {response.status_code}\n"
-                f"Request URL: {response.request.url}\n"
-                f"Response URL: {response.url}\n"
-                f"Content-Type: {response.headers.get('Content-Type')}\n"
-                f"Server: {response.headers.get('Server')}\n"
-                f"Location: {response.headers.get('Location')}\n"
-                f"Response: {response.text[:2000]}"
+                f"Supabase HTTP {response.status_code}\n"
+                f"{response.text[:2000]}"
             )
 
         if not response.text.strip():
             return []
 
-        try:
-            return response.json()
-
-        except ValueError:
-            return response.text
+        return response.json()
 
     except requests.exceptions.Timeout:
         raise RuntimeError("Supabase 連線逾時。")
@@ -220,7 +242,9 @@ def supabase_request(method, params=None, payload=None, extra_headers=None):
         )
 
 
-
+# =========================================================
+# 5. 儲存情緒分析紀錄
+# =========================================================
 
 def save_record(record):
 
@@ -257,7 +281,7 @@ def save_record(record):
             "created_at": datetime.now().astimezone().isoformat()
         }
 
-        result = supabase_request(
+        supabase_request(
             method="POST",
             payload=row,
             extra_headers={
@@ -265,50 +289,84 @@ def save_record(record):
             }
         )
 
-        print("Supabase 寫入成功：", repr(result)[:1000])
-
         return True, "資料已成功儲存。"
 
     except Exception as exc:
 
-        import traceback
-        traceback.print_exc()
-
-        error_message = (
-            f"資料庫寫入失敗\n"
-            f"錯誤類型：{type(exc).__name__}\n"
-            f"錯誤內容：{str(exc)}"
-        )
-
-        return False, error_message
+        return False, f"資料庫寫入失敗：{exc}"
 
 
-def fetch_my_records():
+# =========================================================
+# 6. 儲存使用者文字回饋
+# =========================================================
+
+def save_feedback(result, user_feedback, rating):
 
     try:
 
-        result = supabase_request(
-            method="GET",
-            params={
-                "select": "*",
-                "session_id": f"eq.{st.session_state.session_id}",
-                "order": "created_at.desc",
-                "limit": "500"
-            }
+        row = {
+            "analysis_id": result["analysis_id"],
+            "session_id": st.session_state.session_id,
+            "input_text": result["input_text"],
+            "emotion": result["emotion"],
+            "ai_feedback": result.get("feedback", ""),
+            "user_feedback": user_feedback,
+            "rating": int(rating),
+            "created_at": datetime.now().astimezone().isoformat()
+        }
+
+        supabase_request(
+            method="POST",
+            payload=row,
+            extra_headers={
+                "Prefer": "return=representation"
+            },
+            table_name="emotion_feedback"
         )
 
-        if isinstance(result, list):
-            return result
-
-        return []
+        return True, "感謝你的回饋，已成功儲存！"
 
     except Exception as exc:
 
-        st.error(
-            f"讀取個人紀錄失敗：{exc}"
-        )
+        return False, f"回饋儲存失敗：{exc}"
 
-        return []
+
+def fetch_all_feedback():
+
+    result = supabase_request(
+        method="GET",
+        params={
+            "select": "*",
+            "order": "created_at.desc",
+            "limit": "5000"
+        },
+        table_name="emotion_feedback",
+        admin=True
+    )
+
+    if not isinstance(result, list):
+        raise RuntimeError("回饋資料格式錯誤。")
+
+    return result
+
+
+# =========================================================
+# 7. 讀取情緒紀錄
+# =========================================================
+
+def fetch_my_records():
+
+    result = supabase_request(
+        method="GET",
+        params={
+            "select": "*",
+            "session_id": f"eq.{st.session_state.session_id}",
+            "order": "created_at.desc",
+            "limit": "500"
+        }
+    )
+
+    return result if isinstance(result, list) else []
 
 
 def fetch_all_records():
@@ -330,9 +388,7 @@ def fetch_all_records():
         )
 
         if not isinstance(result, list):
-            raise RuntimeError(
-                "Supabase 回傳的資料格式不正確。"
-            )
+            raise RuntimeError("Supabase 回傳格式錯誤。")
 
         rows.extend(result)
 
@@ -345,20 +401,16 @@ def fetch_all_records():
 
 
 # =========================================================
-# 5. Mac Qwen + LoRA API
+# 8. Mac Qwen + LoRA API
 # =========================================================
 
-def generate_text(prompt, max_new_tokens=400):
+def generate_text(prompt, max_new_tokens=500):
 
     if not INFERENCE_API_URL:
-        raise RuntimeError(
-            "INFERENCE_API_URL 尚未設定。"
-        )
+        raise RuntimeError("INFERENCE_API_URL 尚未設定。")
 
     if not INFERENCE_API_TOKEN:
-        raise RuntimeError(
-            "INFERENCE_API_TOKEN 尚未設定。"
-        )
+        raise RuntimeError("INFERENCE_API_TOKEN 尚未設定。")
 
     try:
 
@@ -376,18 +428,12 @@ def generate_text(prompt, max_new_tokens=400):
 
         response.raise_for_status()
 
-        try:
-            result = response.json()
-
-        except ValueError:
-            raise RuntimeError(
-                "API 沒有回傳有效 JSON。\n\n"
-                + response.text[:2000]
-            )
+        result = response.json()
 
         generated_text = None
 
         if isinstance(result, str):
+
             generated_text = result
 
         elif isinstance(result, dict):
@@ -423,7 +469,7 @@ def generate_text(prompt, max_new_tokens=400):
                             generated_text = value
                             break
 
-                elif isinstance(nested, str) and nested.strip():
+                elif isinstance(nested, str):
                     generated_text = nested
 
         elif isinstance(result, list) and result:
@@ -431,18 +477,14 @@ def generate_text(prompt, max_new_tokens=400):
             first = result[0]
 
             if isinstance(first, dict):
-
                 generated_text = (
                     first.get("generated_text")
                     or first.get("text")
                 )
 
         if not isinstance(generated_text, str):
-
             raise RuntimeError(
-                "API 找不到模型輸出文字。\n\n"
-                "API 原始回覆：\n"
-                + repr(result)[:2500]
+                f"API 找不到模型輸出文字：{repr(result)[:2000]}"
             )
 
         generated_text = generated_text.strip()
@@ -453,15 +495,11 @@ def generate_text(prompt, max_new_tokens=400):
         return generated_text
 
     except requests.exceptions.Timeout:
-
-        raise RuntimeError(
-            "模型回應逾時，請確認 Mac 推論服務是否正常。"
-        )
+        raise RuntimeError("模型回應逾時。")
 
     except requests.exceptions.ConnectionError:
-
         raise RuntimeError(
-            "無法連接 Mac 推論服務，請確認 API 和 Tunnel 是否啟動。"
+            "無法連接 Mac 推論服務，請確認 API 和 Tunnel。"
         )
 
     except requests.exceptions.HTTPError as exc:
@@ -472,13 +510,12 @@ def generate_text(prompt, max_new_tokens=400):
             detail = exc.response.text[:2000]
 
         raise RuntimeError(
-            f"模型 API HTTP 錯誤：{exc}\n\n"
-            f"API 回應：\n{detail}"
+            f"模型 API HTTP 錯誤：{exc}\n{detail}"
         )
 
 
 # =========================================================
-# 6. JSON 解析與修復
+# 9. JSON 解析
 # =========================================================
 
 def extract_json(text):
@@ -509,10 +546,8 @@ def extract_json(text):
 
         candidate = candidate.strip()
 
-        if not candidate:
-            return None
-
         try:
+
             result = json.loads(candidate)
 
             if isinstance(result, dict):
@@ -528,6 +563,7 @@ def extract_json(text):
         )
 
         try:
+
             result = json.loads(repaired)
 
             if isinstance(result, dict):
@@ -537,6 +573,7 @@ def extract_json(text):
             pass
 
         try:
+
             result = ast.literal_eval(candidate)
 
             if isinstance(result, dict):
@@ -559,25 +596,9 @@ def extract_json(text):
         if char != "{":
             continue
 
-        candidate = cleaned[start:]
-
         try:
-            result, _ = decoder.raw_decode(candidate)
 
-            if isinstance(result, dict):
-                return result
-
-        except json.JSONDecodeError:
-            pass
-
-        repaired = re.sub(
-            r",\s*([}\]])",
-            r"\1",
-            candidate
-        )
-
-        try:
-            result, _ = decoder.raw_decode(repaired)
+            result, _ = decoder.raw_decode(cleaned[start:])
 
             if isinstance(result, dict):
                 return result
@@ -589,7 +610,7 @@ def extract_json(text):
 
 
 # =========================================================
-# 7. AI 情緒分析
+# 10. AI 情緒分析與文字回饋
 # =========================================================
 
 def analyze_emotion(user_text):
@@ -597,31 +618,42 @@ def analyze_emotion(user_text):
     prompt = f"""
 你是一個專業的繁體中文 AI 情緒分析助手。
 
-請完整理解使用者輸入的內容，
+請完整理解使用者輸入的文字，
 根據上下文、語意、語氣及事件進行情緒判斷。
 
 不要只根據單一關鍵字分類。
 
-情緒只能選擇以下六種：
+情緒只能選擇：
 開心、悲傷、憤怒、恐懼、平靜、焦慮。
 
-請分析以下五個項目：
+請分析六個項目：
 
 1. emotion：主要情緒
 2. text_type：文字類型
 3. reason：情緒原因分析
-4. intensity：情緒強度，必須是 1 到 5 的整數
-5. advice：溫暖且具體的關懷建議
+4. intensity：情緒強度，1到5整數
+5. advice：簡短且溫暖的關懷建議
+6. feedback：完整的個人化文字回饋
+
+feedback 的要求：
+- 以繁體中文回答。
+- 先理解使用者描述的事情。
+- 表達對使用者情緒的理解。
+- 根據上下文給予鼓勵。
+- 提供具體、實際的建議。
+- 不要只是重複 advice。
+- 約 100 至 180 字。
+- 不要隨意假設使用者沒有提及的事情。
+- 不要進行心理疾病診斷。
 
 嚴格遵守：
-- 只輸出 JSON。
+- 只輸出合法 JSON。
 - 不要輸出 Markdown。
 - 不要輸出其他解釋。
-- 欄位名稱使用雙引號。
-- 五個欄位都不可缺少。
+- 六個欄位都不可缺少。
 - emotion 必須是指定的六種情緒之一。
 - intensity 必須是 1 到 5 的整數。
-- 請使用繁體中文。
+- 使用繁體中文。
 
 輸出格式：
 
@@ -630,7 +662,8 @@ def analyze_emotion(user_text):
     "text_type": "日常生活",
     "reason": "情緒原因分析",
     "intensity": 3,
-    "advice": "溫暖且具體的建議"
+    "advice": "溫暖且具體的建議",
+    "feedback": "完整的個人化文字回饋"
 }}
 
 使用者文字：
@@ -642,28 +675,31 @@ def analyze_emotion(user_text):
 
     response = generate_text(
         prompt,
-        max_new_tokens=400
+        max_new_tokens=600
     )
 
     data = extract_json(response)
 
-    # 第一次失敗時，讓原模型重新整理格式
+    # JSON 格式修復
     if not isinstance(data, dict):
 
         repair_prompt = f"""
-請將以下模型回答整理成合法 JSON。
+請將以下回答整理成合法 JSON。
 
-只能輸出以下五個欄位：
-emotion、text_type、reason、intensity、advice。
+只能輸出六個欄位：
+emotion、text_type、reason、intensity、advice、feedback。
 
 emotion 只能是：
 開心、悲傷、憤怒、恐懼、平靜、焦慮。
 
 intensity 必須是 1 到 5 的整數。
 
+feedback 必須是繁體中文的完整個人化文字回饋。
+
 不要增加其他欄位，不要輸出解釋。
 
 原始回答：
+
 {response}
 
 請輸出 JSON：
@@ -671,7 +707,7 @@ intensity 必須是 1 到 5 的整數。
 
         repair_response = generate_text(
             repair_prompt,
-            max_new_tokens=300
+            max_new_tokens=600
         )
 
         data = extract_json(repair_response)
@@ -679,11 +715,8 @@ intensity 必須是 1 到 5 的整數。
         if not isinstance(data, dict):
 
             raise ValueError(
-                "AI JSON 格式錯誤，無法解析模型回覆。\n\n"
-                "第一次原始回覆：\n"
-                + repr(response)[:1800]
-                + "\n\n第二次修復回覆：\n"
-                + repr(repair_response)[:1200]
+                "AI JSON 格式錯誤，無法解析模型回覆。\n"
+                + repr(response)[:1500]
             )
 
     # 情緒分類
@@ -700,12 +733,10 @@ intensity 必須是 1 到 5 的整數。
     if emotion not in EMOTIONS:
 
         raise ValueError(
-            f"情緒分類錯誤：{emotion}\n\n"
-            "模型原始回覆：\n"
-            + repr(response)[:1500]
+            f"情緒分類錯誤：{emotion}"
         )
 
-    # 情緒強度
+    # 強度
     try:
 
         raw_intensity = data.get("intensity", 3)
@@ -740,26 +771,28 @@ intensity 必須是 1 到 5 的整數。
         or EMOTION_INFO[emotion]["advice"]
     ).strip()
 
+    feedback = str(
+        data.get("feedback")
+        or advice
+    ).strip()
+
     return {
         "emotion": emotion,
         "text_type": text_type,
         "reason": reason,
         "intensity": intensity,
-        "advice": advice
+        "advice": advice,
+        "feedback": feedback
     }
 
 
 # =========================================================
-# 8. Q 版動態角色
+# 11. Q版動態角色
 # =========================================================
 
 def avatar_svg(emotion):
 
     info = EMOTION_INFO[emotion]
-
-    emoji = info["emoji"]
-    color = info["color"]
-    animation = info["animation"]
 
     return f"""
     <!DOCTYPE html>
@@ -785,13 +818,13 @@ def avatar_svg(emotion):
         width: 150px;
         height: 150px;
         border-radius: 45%;
-        background: {color};
+        background: {info["color"]};
         display: flex;
         justify-content: center;
         align-items: center;
         font-size: 85px;
         box-shadow: 0 8px 20px rgba(0,0,0,.12);
-        animation: {animation} 1.5s ease-in-out infinite;
+        animation: {info["animation"]} 1.5s ease-in-out infinite;
     }}
 
     @keyframes happy {{
@@ -825,14 +858,12 @@ def avatar_svg(emotion):
     }}
     </style>
     </head>
-
     <body>
     <div class="avatar-container">
-        <div class="avatar">{emoji}</div>
+        <div class="avatar">{info["emoji"]}</div>
     </div>
-
-    <h3 style="text-align:center;color:{color}">
-        {emotion}
+    <h3 style="text-align:center;color:{info["color"]}">
+        {html.escape(emotion)}
     </h3>
     </body>
     </html>
@@ -848,7 +879,7 @@ def show_avatar(emotion):
         st.image(custom_image, width=180)
 
         st.markdown(
-            f"<h4 style='text-align:center'>{emotion}</h4>",
+            f"<h4 style='text-align:center'>{html.escape(emotion)}</h4>",
             unsafe_allow_html=True
         )
 
@@ -862,7 +893,7 @@ def show_avatar(emotion):
 
 
 # =========================================================
-# 9. 側邊欄
+# 12. 側邊欄
 # =========================================================
 
 with st.sidebar:
@@ -893,6 +924,13 @@ with st.sidebar:
         "Supabase：",
         "✅ 已設定"
         if SUPABASE_URL and SUPABASE_KEY
+        else "❌ 未設定"
+    )
+
+    st.write(
+        "回饋管理金鑰：",
+        "✅ 已設定"
+        if SUPABASE_SERVICE_ROLE_KEY
         else "❌ 未設定"
     )
 
@@ -948,11 +986,13 @@ with st.sidebar:
 
         st.session_state.history = []
         st.session_state.analysis_result = None
+        st.session_state.submitted_feedback = []
+
         st.rerun()
 
 
 # =========================================================
-# 10. 主頁面
+# 13. 主頁面
 # =========================================================
 
 st.title("💗 AI 情緒智慧分析系統")
@@ -978,7 +1018,7 @@ tab1, tab2, tab3, tab4 = st.tabs([
 
 
 # =========================================================
-# 11. 情緒主動分析
+# 14. 情緒主動分析
 # =========================================================
 
 with tab1:
@@ -988,11 +1028,13 @@ with tab1:
     user_text = st.text_area(
         "分享今天的心情、生活事件或想法：",
         height=150,
-        placeholder="例如：今天報告終於完成了，真的覺得很開心！"
+        placeholder="例如：今天報告終於完成了，真的覺得很開心！",
+        key="main_user_text"
     )
 
     consent = st.checkbox(
-        "我已閱讀隱私告知，並同意儲存文字及分析結果。"
+        "我已閱讀隱私告知，並同意儲存文字及分析結果。",
+        key="privacy_consent"
     )
 
     analyze_button = st.button(
@@ -1028,6 +1070,8 @@ with tab1:
                         .strftime("%Y-%m-%d %H:%M:%S")
                     )
 
+                    result["analysis_id"] = str(uuid.uuid4())
+
                     st.session_state.analysis_result = result
 
                     st.session_state.history.append(result)
@@ -1035,11 +1079,8 @@ with tab1:
                     saved, message = save_record(result)
 
                     if saved:
-
                         st.success("分析完成，紀錄已儲存。")
-
                     else:
-
                         st.warning(
                             f"分析完成，但資料庫儲存失敗：{message}"
                         )
@@ -1048,13 +1089,10 @@ with tab1:
 
                 st.error(f"AI 分析失敗：{exc}")
 
-                with st.expander(
-                    "查看完整除錯資訊",
-                    expanded=True
-                ):
-
+                with st.expander("查看完整除錯資訊"):
                     st.code(str(exc), language="text")
 
+    # 顯示分析結果
     if st.session_state.analysis_result:
 
         result = st.session_state.analysis_result
@@ -1087,6 +1125,7 @@ with tab1:
             st.write(result["reason"])
 
         st.divider()
+
         st.subheader("💌 AI 主動關懷")
 
         st.info(result["advice"])
@@ -1095,19 +1134,127 @@ with tab1:
             "以上是 AI 根據文字推測的情緒，不代表專業心理診斷。"
         )
 
+        st.divider()
+
+        # AI 個人化文字回饋
+        st.subheader("💗 AI 專屬文字回饋")
+
+        st.markdown(
+            """
+            <div style="
+                background: linear-gradient(135deg,#fff0f5,#f3e8ff);
+                padding: 20px;
+                border-radius: 16px;
+                border-left: 5px solid #d98ab5;
+            ">
+                <h4 style="color:#b45b8a;">💗 AI 想對你說</h4>
+            </div>
+            """,
+            unsafe_allow_html=True
+        )
+
+        # 使用原生元件安全顯示模型文字
+        st.write(result.get("feedback", result["advice"]))
+
+        st.caption(
+            "這段文字由 Qwen LoRA 根據你的輸入內容生成。"
+        )
+
+        st.divider()
+
+        # 使用者回饋
+        st.subheader("📝 分享你對 AI 分析的看法")
+
+        analysis_id = result["analysis_id"]
+
+        if analysis_id in st.session_state.submitted_feedback:
+
+            st.success("💗 你已經送出這次分析的回饋，感謝你的參與！")
+
+        else:
+
+            with st.form(
+                key=f"feedback_form_{analysis_id}",
+                clear_on_submit=True
+            ):
+
+                rating = st.slider(
+                    "你覺得這次的情緒分析準確嗎？",
+                    min_value=1,
+                    max_value=5,
+                    value=5
+                )
+
+                rating_labels = {
+                    1: "非常不準確",
+                    2: "不太準確",
+                    3: "普通",
+                    4: "很準確",
+                    5: "非常準確"
+                }
+
+                st.write(
+                    f"⭐ {rating} 分：{rating_labels[rating]}"
+                )
+
+                user_feedback = st.text_area(
+                    "你的文字意見",
+                    placeholder=(
+                        "例如：這次分析很準確，"
+                        "AI 有理解我的心情。"
+                    ),
+                    height=100
+                )
+
+                feedback_submit = st.form_submit_button(
+                    "💌 送出我的回饋",
+                    use_container_width=True
+                )
+
+            if feedback_submit:
+
+                if not user_feedback.strip():
+
+                    st.warning("請先輸入你的文字意見。")
+
+                else:
+
+                    saved, message = save_feedback(
+                        result,
+                        user_feedback.strip(),
+                        rating
+                    )
+
+                    if saved:
+
+                        st.session_state.submitted_feedback.append(
+                            analysis_id
+                        )
+
+                        st.success(message)
+                        st.rerun()
+
+                    else:
+
+                        st.error(message)
+
         with st.expander("查看本次分析的原始文字"):
             st.write(result["input_text"])
 
 
 # =========================================================
-# 12. 個人情緒趨勢
+# 15. 個人情緒趨勢
 # =========================================================
 
 with tab2:
 
     st.subheader("📊 我的情緒歷史與趨勢")
 
-    db_rows = fetch_my_records()
+    try:
+        db_rows = fetch_my_records()
+    except Exception as exc:
+        db_rows = []
+        st.warning(f"資料庫讀取失敗：{exc}")
 
     if db_rows:
 
@@ -1215,7 +1362,7 @@ with tab2:
 
 
 # =========================================================
-# 13. 系統介紹
+# 16. 系統介紹
 # =========================================================
 
 with tab3:
@@ -1236,7 +1383,7 @@ with tab3:
 - **PyTorch**：模型推論。
 - **Streamlit**：互動式網頁介面。
 - **Apple Silicon MPS / CPU**：Mac 本機模型推論。
-- **Supabase**：情緒分析紀錄。
+- **Supabase**：情緒分析及使用者回饋紀錄。
 
 ### 🌈 六種情緒分類
 
@@ -1255,11 +1402,14 @@ with tab3:
 2. 自動判斷文字類型。
 3. 情緒原因分析。
 4. 主動關懷與建議。
-5. Q 版動態情緒角色。
-6. 自訂角色圖片。
-7. 情緒歷史與趨勢分析。
-8. CSV 紀錄下載。
-9. 管理者後台。
+5. AI 個人化文字回饋。
+6. 使用者文字意見回饋。
+7. 分析準確度評分。
+8. Q 版動態情緒角色。
+9. 自訂角色圖片。
+10. 情緒歷史與趨勢分析。
+11. CSV 紀錄下載。
+12. 管理者回饋統計。
 
 本系統僅提供文字情緒推測，
 不代表使用者真實心理狀態，也不是心理診斷工具。
@@ -1267,7 +1417,7 @@ with tab3:
 
 
 # =========================================================
-# 14. 管理者後台
+# 17. 管理者後台
 # =========================================================
 
 with tab4:
@@ -1320,13 +1470,14 @@ with tab4:
                 st.session_state.admin_authenticated = False
                 st.rerun()
 
+        # 原本情緒紀錄管理
         try:
 
             all_rows = fetch_all_records()
 
             if not all_rows:
 
-                st.info("目前沒有使用者紀錄。")
+                st.info("目前沒有情緒紀錄。")
 
             else:
 
@@ -1358,14 +1509,20 @@ with tab4:
 
                     date_range = st.date_input(
                         "依日期篩選",
-                        value=(today.replace(day=1), today)
+                        value=(
+                            today.replace(day=1),
+                            today
+                        )
                     )
 
                 filtered = admin_df[
                     admin_df["emotion"].isin(selected_emotions)
                 ].copy()
 
-                if isinstance(date_range, (tuple, list)) and len(date_range) == 2:
+                if (
+                    isinstance(date_range, (tuple, list))
+                    and len(date_range) == 2
+                ):
 
                     start_date, end_date = date_range
 
@@ -1373,12 +1530,6 @@ with tab4:
                         (filtered["created_at"].dt.date >= start_date)
                         &
                         (filtered["created_at"].dt.date <= end_date)
-                    ]
-
-                elif isinstance(date_range, date):
-
-                    filtered = filtered[
-                        filtered["created_at"].dt.date == date_range
                     ]
 
                 st.write(
@@ -1425,7 +1576,7 @@ with tab4:
                     data=filtered.to_csv(
                         index=False,
                         encoding="utf-8-sig"
-                    ).encode("utf-8-sig"),
+                    ),
                     file_name=f"emotion_records_{date.today()}.csv",
                     mime="text/csv",
                     use_container_width=True
@@ -1437,9 +1588,142 @@ with tab4:
                 f"管理者資料讀取失敗：{exc}"
             )
 
+        # =================================================
+        # 使用者文字回饋管理
+        # =================================================
+
+        st.divider()
+
+        st.subheader("💬 使用者文字回饋管理")
+
+        try:
+
+            feedback_rows = fetch_all_feedback()
+
+            if not feedback_rows:
+
+                st.info("目前還沒有使用者回饋。")
+
+            else:
+
+                feedback_df = pd.DataFrame(feedback_rows)
+
+                feedback_df["created_at"] = pd.to_datetime(
+                    feedback_df["created_at"],
+                    errors="coerce"
+                )
+
+                feedback_df["rating"] = pd.to_numeric(
+                    feedback_df["rating"],
+                    errors="coerce"
+                )
+
+                col1, col2, col3 = st.columns(3)
+
+                with col1:
+
+                    st.metric(
+                        "使用者回饋總數",
+                        f"{len(feedback_df):,} 筆"
+                    )
+
+                with col2:
+
+                    average_rating = feedback_df["rating"].mean()
+
+                    st.metric(
+                        "平均滿意度",
+                        (
+                            f"{average_rating:.2f} / 5"
+                            if pd.notna(average_rating)
+                            else "尚無評分"
+                        )
+                    )
+
+                with col3:
+
+                    positive_count = (
+                        feedback_df["rating"] >= 4
+                    ).sum()
+
+                    satisfaction = (
+                        positive_count / len(feedback_df) * 100
+                    )
+
+                    st.metric(
+                        "正向評價比例",
+                        f"{satisfaction:.1f}%"
+                    )
+
+                st.divider()
+
+                st.markdown("### 📊 使用者評分分布")
+
+                rating_counts = (
+                    feedback_df["rating"]
+                    .value_counts()
+                    .reindex([1, 2, 3, 4, 5], fill_value=0)
+                )
+
+                st.bar_chart(rating_counts)
+
+                st.divider()
+
+                st.markdown("### 📋 回饋紀錄")
+
+                feedback_columns = [
+                    "created_at",
+                    "emotion",
+                    "rating",
+                    "user_feedback",
+                    "ai_feedback",
+                    "input_text"
+                ]
+
+                for column in feedback_columns:
+
+                    if column not in feedback_df.columns:
+                        feedback_df[column] = None
+
+                view_feedback = feedback_df[
+                    feedback_columns
+                ].copy()
+
+                view_feedback.columns = [
+                    "回饋時間",
+                    "分析情緒",
+                    "評分",
+                    "使用者意見",
+                    "AI 文字回饋",
+                    "原始輸入"
+                ]
+
+                st.dataframe(
+                    view_feedback,
+                    use_container_width=True,
+                    hide_index=True
+                )
+
+                st.download_button(
+                    "⬇️ 下載使用者回饋 CSV",
+                    data=feedback_df.to_csv(
+                        index=False,
+                        encoding="utf-8-sig"
+                    ),
+                    file_name="emotion_feedback.csv",
+                    mime="text/csv",
+                    use_container_width=True
+                )
+
+        except Exception as exc:
+
+            st.error(
+                f"讀取使用者回饋失敗：{exc}"
+            )
+
 
 # =========================================================
-# 15. 頁尾
+# 18. 頁尾
 # =========================================================
 
 st.divider()
@@ -1448,7 +1732,8 @@ st.markdown(
     """
     <div style='text-align:center;color:gray;'>
         AI 情緒智慧分析系統 |
-        Qwen2.5 + LoRA Mac 本機推論
+        Qwen2.5 + LoRA Mac 本機推論 |
+        AI 個人化文字回饋
     </div>
     """,
     unsafe_allow_html=True
